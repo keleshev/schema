@@ -419,6 +419,21 @@ def test_dict_optional_defaults():
         Optional(And(str, Use(int)), default=7)
 
 
+def test_dict_optional_non_string_key_default():
+    s = Schema({Optional(1, default=0): int})
+    out = s.validate({})
+    assert out == {1: 0}
+    assert s.validate(out) == {1: 0}
+
+    s_lit = Schema({Optional(Literal(1, description="numeric key"), default=0): int})
+    out_lit = s_lit.validate({})
+    assert out_lit == {1: 0}
+    assert s_lit.validate(out_lit) == {1: 0}
+
+    s_callable = Schema({Optional(2, default=lambda: 99): int})
+    assert s_callable.validate({}) == {2: 99}
+
+
 def test_dict_subtypes():
     d = defaultdict(int, key=1)
     v = Schema({"key": 1}).validate(d)
