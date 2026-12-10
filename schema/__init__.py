@@ -905,7 +905,11 @@ class Optional(Schema):
                     f'"{self._schema!r}" is too complex.'
                 )
             self.default = default
-            self.key = str(self._schema)
+            self.key = (
+                self._schema.schema
+                if isinstance(self._schema, Literal)
+                else self._schema
+            )
 
     def __hash__(self) -> int:
         return hash(self._schema)
