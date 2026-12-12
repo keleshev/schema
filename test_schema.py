@@ -3,6 +3,7 @@ from __future__ import with_statement
 import copy
 import json
 import os
+import pickle
 import platform
 import re
 import sys
@@ -2100,3 +2101,111 @@ def test_tuple_key_error_message_does_not_crash():
     with raises(SchemaError) as exc_info:
         Schema({("a", "b"): int}).validate({("a", "b"): "not-an-int"})
     assert "Key '('a', 'b')' error:" in exc_info.value.code
+
+
+def test_forbidden_custom_error():
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Schema(
+            {Forbidden("password", error="password is not allowed"): object}
+        ).validate({"password": "secret"})
+    assert exc_info.value.code == "password is not allowed"
+
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Schema({Forbidden("a", error="no a"): object}, error="Invalid config").validate(
+            {"a": 1}
+        )
+    assert exc_info.value.code == "Invalid config\nno a"
+
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Schema(
+            {Forbidden("a", error=["no a"]): object}, error=["outer 1", "outer 2"]
+        ).validate({"a": 1})
+    assert exc_info.value.code == "outer 1\nouter 2\nno a"
+
+    # Outer error without Forbidden error keeps master behavior verbatim (no formatting).
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Schema({Forbidden("a"): object}, error="outer {}").validate({"a": 1})
+    assert exc_info.value.code == "outer {}"
+
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Schema({Forbidden("a"): object}, error="").validate({"a": 1})
+    assert exc_info.value.code == ""
+
+    # Format-like placeholders in Forbidden error never crash is_valid() or validate().
+    for msg in ("{0.missing}", "{0[foo]}"):
+        s = Schema({Forbidden("a", error=msg): object})
+        assert s.is_valid({"a": 1}) is False
+        with raises(SchemaForbiddenKeyError) as exc_info:
+            s.validate({"a": 1})
+        assert exc_info.value.code == msg
+
+    # copy.copy, copy.deepcopy, pickle round-trips, and static _default_function stay intact.
+    original = Forbidden("a", error="no a")
+    shallow = copy.copy(original)
+    shallow._error = "shallow error"
+    deep = copy.deepcopy(original)
+    deep._error = "deep error"
+    for key, expected in (
+        (original, "no a"),
+        (shallow, "shallow error"),
+        (deep, "deep error"),
+    ):
+        with raises(SchemaForbiddenKeyError) as exc_info:
+            Schema({key: object}).validate({"a": 1})
+        assert exc_info.value.code == expected
+
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        restored = pickle.loads(pickle.dumps(original, protocol=protocol))
+        with raises(SchemaForbiddenKeyError) as exc_info:
+            Schema({restored: object}).validate({"a": 1})
+        assert exc_info.value.code == "no a"
+
+    with raises(SchemaForbiddenKeyError) as exc_info:
+        Forbidden._default_function("a", {"a": 1}, None)
+    assert exc_info.value.code == "Forbidden key encountered: 'a' in {'a': 1}"
+
+
+def test_hook_and_forbidden_errors_do_not_leak_to_wrong_keys():
+    with raises(SchemaWrongKeyError) as exc_info:
+        Schema(
+            {
+                Forbidden("password", error="password is not allowed"): object,
+                "user": str,
+            }
+        ).validate({"user": "alice", "typo": 1})
+    assert exc_info.value.code == "Wrong key 'typo' in {'user': 'alice', 'typo': 1}"
+
+    logged = []
+
+    class Deprecated(Hook):
+        def __init__(self, *args, **kwargs):
+            kwargs["handler"] = lambda key, *args: logged.append(
+                f"{key}: {self._error}"
+            )
+            super(Deprecated, self).__init__(*args, **kwargs)
+
+    with raises(SchemaWrongKeyError) as exc_info:
+        Schema(
+            {
+                Deprecated("old", error="deprecated"): object,
+                "user": str,
+            }
+        ).validate({"user": "alice", "typo": 1})
+    assert exc_info.value.code == "Wrong key 'typo' in {'user': 'alice', 'typo': 1}"
+    assert logged == []
+
+    with raises(SchemaWrongKeyError) as exc_info:
+        Schema(
+            {
+                Regex(r"^[A-Z]+$", error="Invalid profile name"): dict,
+                Forbidden(int, error="int keys forbidden"): object,
+            }
+        ).validate({"FOO": {}, "bad": {}})
+    assert exc_info.value.code == "Invalid profile name"
+
+    with raises(SchemaWrongKeyError) as exc_info:
+        Schema(
+            {Forbidden("password", error="password is not allowed"): object},
+            error="outer error",
+        ).validate({"typo": 1})
+    assert exc_info.value.code == "outer error"

@@ -475,7 +475,12 @@ class Schema(object):
                         except SchemaError as x:
                             # If the rejecting key schema carries a custom error,
                             # remember it in case this data key is reported as wrong.
-                            if getattr(skey, "_error", None) is not None:
+                            # Skip Hook/Forbidden keys whose custom error describes a
+                            # match rather than a rejected key.
+                            if (
+                                not isinstance(skey, Hook)
+                                and getattr(skey, "_error", None) is not None
+                            ):
                                 key_errors[key] = x.code
                         else:
                             if isinstance(skey, Hook):
@@ -493,7 +498,22 @@ class Schema(object):
                                     )
                                 except SchemaError:
                                     continue
-                                skey.handler(nkey, data, e)
+                                hook_error: Any = e
+                                if (
+                                    isinstance(skey, Forbidden)
+                                    and skey._error is not None
+                                ):
+                                    if e is None:
+                                        hook_error = skey._error
+                                    else:
+                                        outer_errors = e if isinstance(e, list) else [e]
+                                        own_errors = (
+                                            skey._error
+                                            if isinstance(skey._error, list)
+                                            else [skey._error]
+                                        )
+                                        hook_error = outer_errors + own_errors
+                                skey.handler(nkey, data, hook_error)
                             else:
                                 try:
                                     nvalue = Schema(
