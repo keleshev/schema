@@ -1064,6 +1064,21 @@ def test_json_schema_or_values():
     }
 
 
+def test_json_schema_or_literal_values():
+    s = Schema({"id": Or(Literal(1), Literal(2))})
+    assert s.json_schema("my-id") == {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": "my-id",
+        "properties": {"id": {"enum": [1, 2]}},
+        "required": ["id"],
+        "additionalProperties": False,
+        "type": "object",
+    }
+
+    s = Schema(Or(Literal(42)))
+    assert s.json_schema("my-id") == {"const": 42}
+
+
 def test_json_schema_or_values_nested():
     s = Schema({"param": Or([str], [list])})
     assert s.json_schema("my-id") == {
