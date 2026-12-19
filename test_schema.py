@@ -96,6 +96,28 @@ def test_schema():
         Schema(lambda n: 0 < n < 5).validate(-1)
 
 
+def test_literal_bool_and_int_do_not_match_each_other():
+    # bool is a subclass of int, so 1 == True and 0 == False in Python.
+    # Schema(int) already rejects booleans; literal schemas should too,
+    # otherwise e.g. {"enabled": True} silently accepts {"enabled": 1}.
+    assert Schema(1).validate(1) == 1
+    assert Schema(0).validate(0) == 0
+    assert Schema(True).validate(True) is True
+    assert Schema(False).validate(False) is False
+    with SE:
+        Schema(1).validate(True)
+    with SE:
+        Schema(0).validate(False)
+    with SE:
+        Schema(True).validate(1)
+    with SE:
+        Schema(False).validate(0)
+    with SE:
+        Schema({"enabled": True}).validate({"enabled": 1})
+    with SE:
+        Schema(Or(0, 1)).validate(True)
+
+
 def test_validate_file():
     assert Schema(Use(open)).validate("LICENSE-MIT").read().startswith("Copyright")
     with SE:
