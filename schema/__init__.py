@@ -592,7 +592,10 @@ class Schema(object):
             message = "%s(%r) should evaluate to True" % (f, data)
             message = self._prepend_schema_name(message)
             raise SchemaError(message, e.format(data) if e else None)
-        if s == data:
+        # bool is a subclass of int, so 1 == True and 0 == False. Literal
+        # schemas must not match across that boundary, mirroring the TYPE
+        # branch above where Schema(int) rejects booleans.
+        if s == data and isinstance(s, bool) == isinstance(data, bool):
             return data
         else:
             message = "%r does not match %r" % (s, data)
