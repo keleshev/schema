@@ -1123,6 +1123,11 @@ def test_json_schema_ecma_compliant_regex():
     }
 
 
+def test_json_schema_uppercase_group_name():
+    schema = Schema(Regex(r"^(?P<ID>[0-9]+)$"))
+    assert schema.json_schema("my-id")["pattern"] == r"^([0-9]+)$"
+
+
 def test_json_schema_or_types():
     s = Schema({"test": Or(str, int)})
     assert s.json_schema("my-id") == {
