@@ -29,6 +29,7 @@ from schema import (
     SchemaError,
     SchemaForbiddenKeyError,
     SchemaMissingKeyError,
+    SchemaOnlyOneAllowedError,
     SchemaUnexpectedTypeError,
     SchemaWrongKeyError,
     Use,
@@ -149,6 +150,40 @@ def test_or_only_one():
     assert extra_keys_schema.validate({"test2": "other_value"})
     with SE:
         extra_keys_schema.validate({"test1": "value", "test2": "other_value"})
+
+
+def test_or_only_one_does_not_leak_across_validations():
+    # Multi-element iterables must validate each element independently (#383).
+    assert Schema([Or(int, str, only_one=True)]).validate([1, 2, "a"]) == [1, 2, "a"]
+    assert Schema((Or(int, str, only_one=True),)).validate((1, "x", 2)) == (1, "x", 2)
+
+    # Standalone Or reuse and reset() must not leak match_count (#383).
+    o = Or(int, str, only_one=True)
+    assert o.validate(5) == 5
+    assert o.validate("x") == "x"
+    o.reset()
+    assert o.validate(10) == 10
+
+    # Dict values and shared Or rules across nested dicts or values stay isolated.
+    assert Schema([{"v": Or(int, str, only_one=True)}]).validate(
+        [{"v": 1}, {"v": 2}, {"v": "ok"}]
+    ) == [{"v": 1}, {"v": 2}, {"v": "ok"}]
+
+    shared_key_or = Or("test1", "test2", only_one=True)
+    nested_schema = Schema(
+        {
+            shared_key_or: [shared_key_or],
+            Optional("sub"): {Optional(shared_key_or): str},
+        }
+    )
+    assert nested_schema.validate(
+        {"test1": ["test1", "test2"], "sub": {"test2": "value"}}
+    ) == {"test1": ["test1", "test2"], "sub": {"test2": "value"}}
+    with raises(SchemaOnlyOneAllowedError):
+        nested_schema.validate({"test1": ["test1"], "test2": ["test2"]})
+    assert Schema({(Or(int, str, only_one=True),): int}).validate({(1, 2): 10}) == {
+        (1, 2): 10
+    }
 
 
 def test_test():

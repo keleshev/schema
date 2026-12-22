@@ -4,6 +4,7 @@ parsing, converted from JSON/YAML (or something else) to Python data-types."""
 
 import inspect
 import re
+from contextvars import ContextVar
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -171,6 +172,14 @@ class And(Generic[TSchema]):
         )
 
 
+# Active per-dict-validation match counts for `Or(..., only_one=True)` dict keys.
+# Outside dict-key validation this stays None so independent validations do not
+# accumulate `match_count` across calls or iterable elements.
+_dict_key_counts: ContextVar[Union[Dict[int, int], None]] = ContextVar(
+    "_dict_key_counts", default=None
+)
+
+
 class Or(And[TSchema]):
     """Utility function to combine validation directives in a OR Boolean
     fashion.
@@ -191,8 +200,13 @@ class Or(And[TSchema]):
         super().__init__(*args, **kwargs)
 
     def reset(self) -> None:
-        failed: bool = self.match_count > 1 and self.only_one
-        self.match_count = 0
+        counts = _dict_key_counts.get()
+        if counts is not None:
+            count = counts.pop(id(self), 0)
+            failed: bool = count > 1 and self.only_one
+        else:
+            failed = self.match_count > 1 and self.only_one
+            self.match_count = 0
         if failed:
             raise SchemaOnlyOneAllowedError(
                 ["There are multiple keys present from the %r condition" % self]
@@ -205,14 +219,17 @@ class Or(And[TSchema]):
         :param data: data to be validated by provided schema.
         :return: return validated data if not validation
         """
+        counts = _dict_key_counts.get()
         autos: List[str] = []
         errors: List[Union[str, None]] = []
         for sub_schema in self._build_schemas():
             try:
                 validation: Any = sub_schema.validate(data, **kwargs)
-                self.match_count += 1
-                if self.match_count > 1 and self.only_one:
-                    break
+                if counts is not None:
+                    count = counts.get(id(self), 0) + 1
+                    counts[id(self)] = count
+                    if count > 1 and self.only_one:
+                        break
                 return validation
             except SchemaError as _x:
                 autos += _x.autos
@@ -445,19 +462,34 @@ class Schema(object):
 
         flavor = _priority(s)
         if flavor == ITERABLE:
-            data = Schema(type(s), error=e).validate(data, **kwargs)
-            o: Or = Or(*s, error=e, schema=Schema, ignore_extra_keys=i)
-            return type(data)(o.validate(d, **kwargs) for d in data)
+            token = _dict_key_counts.set(None)
+            try:
+                data = Schema(type(s), error=e).validate(data, **kwargs)
+                o: Or = Or(*s, error=e, schema=Schema, ignore_extra_keys=i)
+                return type(data)(o.validate(d, **kwargs) for d in data)
+            finally:
+                _dict_key_counts.reset(token)
         if flavor == DICT:
             exitstack = ExitStack()
             data = Schema(dict, error=e).validate(data, **kwargs)
             new: Dict = type(data)()  # new - is a dict of the validated values
             coverage: Set = set()  # matched schema keys
+            dict_key_counts: Dict[int, int] = {}
             # for each key and value find a schema entry matching them, if any
             sorted_skeys = sorted(s, key=self._dict_key_priority)
             for skey in sorted_skeys:
                 if hasattr(skey, "reset"):
-                    exitstack.callback(skey.reset)
+
+                    def _reset_skey(
+                        reset_fn: Callable[[], None] = skey.reset,
+                    ) -> None:
+                        token = _dict_key_counts.set(dict_key_counts)
+                        try:
+                            reset_fn()
+                        finally:
+                            _dict_key_counts.reset(token)
+
+                    exitstack.callback(_reset_skey)
 
             # Custom errors from key schemas that rejected a data key, kept so
             # they can be surfaced if that key ends up being a wrong key.
@@ -471,7 +503,11 @@ class Schema(object):
                     for skey in sorted_skeys:
                         svalue = s[skey]
                         try:
-                            nkey = Schema(skey, error=e).validate(key, **kwargs)
+                            token = _dict_key_counts.set(dict_key_counts)
+                            try:
+                                nkey = Schema(skey, error=e).validate(key, **kwargs)
+                            finally:
+                                _dict_key_counts.reset(token)
                         except SchemaError as x:
                             # If the rejecting key schema carries a custom error,
                             # remember it in case this data key is reported as wrong.
