@@ -648,6 +648,8 @@ class Schema(object):
                     return "number"
                 elif python_type == bool:
                     return "boolean"
+                elif python_type is type(None):
+                    return "null"
                 elif python_type == list:
                     return "array"
                 elif python_type == dict:
