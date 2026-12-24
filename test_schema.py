@@ -1172,6 +1172,12 @@ def test_json_schema_or_one_value():
     }
 
 
+def test_json_schema_none_type():
+    assert Schema(type(None)).json_schema("my-id")["type"] == "null"
+    result = Schema(Or(type(None), int)).json_schema("my-id")
+    assert result["anyOf"] == [{"type": "null"}, {"type": "integer"}]
+
+
 def test_json_schema_const_is_none():
     s = Schema({"test": None})
     assert s.json_schema("my-id") == {
