@@ -774,7 +774,7 @@ class Schema(object):
                     # JSON schema uses ECMAScript regex syntax
                     # Translating one to another is not easy, but this should work for simple cases
                     return_schema["pattern"] = re.sub(
-                        r"\(\?P<[a-z\d_]+>", "(", s.pattern_str
+                        r"\(\?P<[^>]+>", "(", s.pattern_str
                     ).replace("/", r"\/")
                 else:
                     if flavor != DICT:

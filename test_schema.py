@@ -1123,6 +1123,14 @@ def test_json_schema_ecma_compliant_regex():
     }
 
 
+@mark.parametrize("name", ["name", "ID", "firstName", "_1", "größe"])
+def test_json_schema_ecma_compliant_regex_group_names(name):
+    s = Schema({"value": Regex("(?P<" + name + ">[0-9]+)-(?P<other>[A-Z]+)")})
+    assert s.validate({"value": "12-AB"})
+    pattern = s.json_schema("my-id")["properties"]["value"]["pattern"]
+    assert pattern == "([0-9]+)-([A-Z]+)"
+
+
 def test_json_schema_or_types():
     s = Schema({"test": Or(str, int)})
     assert s.json_schema("my-id") == {
